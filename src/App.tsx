@@ -4,7 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
-  type TouchEvent as ReactTouchEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
   ArrowDown,
@@ -12,9 +12,11 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronRight,
-  HelpCircle,
-  Gamepad2,
   Flame,
+  Gauge,
+  Gamepad2,
+  Grid3X3,
+  HelpCircle,
   Leaf,
   MousePointer2,
   Pause,
@@ -23,25 +25,30 @@ import {
   Snowflake,
   Sparkles,
   Sun,
-  Target,
   Trophy,
   Volume2,
   VolumeX,
   X,
 } from "lucide-react";
 import {
+  BOARD_CELLS,
   createFood,
   createInitialSnake,
-  DIRECTION_VECTORS,
   drawGame,
-  GRID_SIZE,
+  getFillPercentage,
+  isBoardFull,
   isOpposite,
   LEVELS,
+  LEVELS_PER_THEME,
+  moveSnake,
+  THEME_ORDER,
+  THEMES,
   type Direction,
   type GameStatus,
   type Particle,
   type Point,
 } from "./game";
+import HowToPlay, { detectGuideDevice, type GuideDevice } from "./HowToPlay";
 
 const BEST_SCORE_KEY = "snake-lab-best-v1";
 
@@ -61,7 +68,7 @@ const STATUS_LABELS: Record<GameStatus, string> = {
   playing: "Playing",
   paused: "Paused",
   gameover: "Game over",
-  levelcomplete: "Cleared",
+  levelcomplete: "Board filled",
 };
 
 const THEME_ICONS = [Leaf, Sun, Sparkles, Snowflake, Flame];
@@ -73,6 +80,10 @@ function readBestScore(): number {
   } catch {
     return 0;
   }
+}
+
+function formatScore(value: number): string {
+  return String(value).padStart(3, "0");
 }
 
 function SnakeMark() {
@@ -91,131 +102,56 @@ function SnakeMark() {
   );
 }
 
-function HowToPlay({ onClose }: { onClose: () => void }) {
-  return (
-    <div
-      className="modal-backdrop"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
-      <section className="howto-modal" role="dialog" aria-modal="true" aria-labelledby="howto-title">
-        <div className="modal-header">
-          <div>
-            <span className="eyebrow">Field guide · 60 seconds</span>
-            <h2 id="howto-title">How to play</h2>
-          </div>
-          <button className="icon-button" type="button" onClick={onClose} aria-label="Close how to play">
-            <X size={20} />
-          </button>
-        </div>
-        <p className="modal-intro">Keep it simple. Eat, grow, and give yourself plenty of room to turn.</p>
-
-        <div className="guide-grid">
-          <article className="guide-step">
-            <div className="guide-visual key-reference" aria-hidden="true">
-              <span />
-              <kbd>↑</kbd>
-              <span />
-              <kbd>←</kbd>
-              <kbd>↓</kbd>
-              <kbd>→</kbd>
-            </div>
-            <span className="step-number">01</span>
-            <h3>Steer your snake</h3>
-            <p>Use arrow keys or WASD. On mobile, swipe the board or tap the direction pad.</p>
-          </article>
-
-          <article className="guide-step">
-            <div className="guide-visual food-reference" aria-hidden="true">
-              <span className="reference-food" />
-              <span className="reference-spark">✦</span>
-              <span className="reference-orbit" />
-            </div>
-            <span className="step-number">02</span>
-            <h3>Grab the glow</h3>
-            <p>Fruit grows your snake and scores points. Golden fruit is a little bonus.</p>
-          </article>
-
-          <article className="guide-step">
-            <div className="guide-visual path-reference" aria-hidden="true">
-              <svg viewBox="0 0 140 82">
-                <path d="M17 63H58V22H116" fill="none" stroke="currentColor" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round" />
-                <circle cx="116" cy="22" r="7" fill="currentColor" />
-                <circle cx="116" cy="22" r="2.5" fill="#17251f" />
-                <path d="M17 63H58V22H116" fill="none" stroke="rgba(255,255,255,.22)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </div>
-            <span className="step-number">03</span>
-            <h3>Mind your tail</h3>
-            <p>Avoid the walls and your own body. Clear the fruit goal to reach the next world.</p>
-          </article>
-        </div>
-
-        <div className="hint-box">
-          <Sparkles size={19} />
-          <div>
-            <strong>A tiny hint</strong>
-            <p>Look one square ahead, then plan two turns. You do not need to chase every fruit at once.</p>
-          </div>
-        </div>
-
-        <div className="modal-footer">
-          <span className="keyboard-note"><kbd>Space</kbd> pause <span>·</span> <kbd>R</kbd> restart</span>
-          <button className="primary-button" type="button" onClick={onClose}>
-            Got it, let&apos;s play <ChevronRight size={17} />
-          </button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [levelIndex, setLevelIndex] = useState(0);
   const [status, setStatus] = useState<GameStatus>("ready");
   const [score, setScore] = useState(0);
   const [length, setLength] = useState(3);
-  const [foodEaten, setFoodEaten] = useState(0);
+  const [fruitCount, setFruitCount] = useState(0);
   const [best, setBest] = useState<number>(readBestScore);
   const [newBest, setNewBest] = useState(false);
-  const [gameOverReason, setGameOverReason] = useState("");
+  const [gameOverReason, setGameOverReason] = useState<"wall" | "self" | "">("");
   const [showHowTo, setShowHowTo] = useState(false);
+  const [guideDevice, setGuideDevice] = useState<GuideDevice>(detectGuideDevice);
   const [soundOn, setSoundOn] = useState(true);
 
   const levelIndexRef = useRef(0);
   const statusRef = useRef<GameStatus>("ready");
   const snakeRef = useRef<Point[]>(createInitialSnake());
   const foodRef = useRef<Point | null>(createFood(snakeRef.current));
-  const foodBonusRef = useRef(false);
   const directionRef = useRef<Direction>("right");
   const directionQueueRef = useRef<Direction[]>([]);
   const scoreRef = useRef(0);
-  const foodEatenRef = useRef(0);
+  const fruitCountRef = useRef(0);
   const particlesRef = useRef<Particle[]>([]);
-  const reasonRef = useRef("");
+  const reasonRef = useRef<"wall" | "self" | "">("");
   const bestRef = useRef(best);
   const soundOnRef = useRef(true);
   const canvasSizeRef = useRef(600);
   const audioContextRef = useRef<AudioContext | null>(null);
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
-  const howToResumeRef = useRef(false);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const guideResumeRef = useRef(false);
 
-  const currentLevel = LEVELS[levelIndex];
-  const themeStyle = {
-    "--game-accent": currentLevel.theme.accent,
-    "--game-board": currentLevel.theme.board,
-  } as CSSProperties;
-  const progress = Math.min(100, (foodEaten / currentLevel.target) * 100);
+  const currentLevel = LEVELS[levelIndex] ?? LEVELS[0];
+  const currentTheme = currentLevel.theme;
+  const currentThemeLevels = LEVELS.filter((level) => level.themeId === currentTheme.id);
+  const fillPercentage = getFillPercentage(length);
   const isLastLevel = levelIndex === LEVELS.length - 1;
+
+  const themeStyle = {
+    "--game-accent": currentTheme.accent,
+    "--game-accent-soft": `${currentTheme.accent}18`,
+    "--game-board": currentTheme.board,
+    "--game-board-alt": currentTheme.boardAlt,
+  } as CSSProperties;
 
   const syncUI = useCallback(() => {
     setLevelIndex(levelIndexRef.current);
     setStatus(statusRef.current);
     setScore(scoreRef.current);
     setLength(snakeRef.current.length);
-    setFoodEaten(foodEatenRef.current);
+    setFruitCount(fruitCountRef.current);
     setGameOverReason(reasonRef.current);
   }, []);
 
@@ -227,7 +163,7 @@ export default function App() {
     try {
       window.localStorage.setItem(BEST_SCORE_KEY, String(value));
     } catch {
-      // The game still works when storage is unavailable.
+      // The game still works when browser storage is unavailable.
     }
   }, []);
 
@@ -258,14 +194,12 @@ export default function App() {
       oscillator.start(now);
       oscillator.stop(now + settings.duration);
     } catch {
-      // Audio is a nice-to-have; gameplay should never depend on it.
+      // Audio is optional and should never interrupt gameplay.
     }
   }, []);
 
   const spawnFood = useCallback(() => {
-    const nextFood = createFood(snakeRef.current);
-    foodRef.current = nextFood;
-    foodBonusRef.current = Boolean(nextFood && foodEatenRef.current > 1 && Math.random() < 0.16);
+    foodRef.current = createFood(snakeRef.current);
   }, []);
 
   const createParticles = useCallback((point: Point) => {
@@ -290,8 +224,7 @@ export default function App() {
     directionRef.current = "right";
     directionQueueRef.current = [];
     scoreRef.current = 0;
-    foodEatenRef.current = 0;
-    foodBonusRef.current = false;
+    fruitCountRef.current = 0;
     particlesRef.current = [];
     reasonRef.current = "";
     foodRef.current = null;
@@ -321,8 +254,16 @@ export default function App() {
   }, [syncUI]);
 
   const selectLevel = useCallback((index: number) => {
+    if (index === levelIndexRef.current) return;
     resetGame(index);
   }, [resetGame]);
+
+  const selectTheme = useCallback((themeIndex: number) => {
+    const themeId = THEME_ORDER[themeIndex];
+    if (!themeId) return;
+    const nextIndex = LEVELS.findIndex((level) => level.themeId === themeId);
+    if (nextIndex >= 0) selectLevel(nextIndex);
+  }, [selectLevel]);
 
   const nextLevel = useCallback(() => {
     const next = (levelIndexRef.current + 1) % LEVELS.length;
@@ -342,6 +283,7 @@ export default function App() {
   const completeLevel = useCallback(() => {
     if (statusRef.current !== "playing") return;
     statusRef.current = "levelcomplete";
+    foodRef.current = null;
     updateBest(scoreRef.current);
     syncUI();
     playTone("level");
@@ -349,44 +291,49 @@ export default function App() {
 
   const stepGame = useCallback(() => {
     if (statusRef.current !== "playing") return;
+    if (isBoardFull(snakeRef.current)) {
+      completeLevel();
+      return;
+    }
 
     const queuedDirection = directionQueueRef.current.shift();
     if (queuedDirection) directionRef.current = queuedDirection;
-    const vector = DIRECTION_VECTORS[directionRef.current];
-    const head = snakeRef.current[0];
-    const nextHead = { x: head.x + vector.x, y: head.y + vector.y };
     const currentFood = foodRef.current;
-    const willEat = Boolean(
-      currentFood && currentFood.x === nextHead.x && currentFood.y === nextHead.y,
-    );
+    if (!currentFood) {
+      spawnFood();
+      return;
+    }
 
-    if (
-      nextHead.x < 0 || nextHead.x >= GRID_SIZE ||
-      nextHead.y < 0 || nextHead.y >= GRID_SIZE
-    ) {
+    const result = moveSnake(snakeRef.current, directionRef.current, currentFood);
+    if (result.type === "wall") {
       endGame("wall");
       return;
     }
-
-    // Moving into the cell the tail is leaving is safe when not eating.
-    const bodyToCheck = willEat ? snakeRef.current : snakeRef.current.slice(0, -1);
-    if (bodyToCheck.some((segment) => segment.x === nextHead.x && segment.y === nextHead.y)) {
+    if (result.type === "self") {
       endGame("self");
       return;
     }
+    if (result.type === "full") {
+      completeLevel();
+      return;
+    }
 
-    snakeRef.current.unshift(nextHead);
-    if (willEat && currentFood) {
-      scoreRef.current += foodBonusRef.current ? 25 : 10;
-      foodEatenRef.current += 1;
-      createParticles(currentFood);
-      spawnFood();
-      updateBest(scoreRef.current);
-      syncUI();
-      playTone("eat");
-      if (foodEatenRef.current >= LEVELS[levelIndexRef.current].target) completeLevel();
-    } else {
-      snakeRef.current.pop();
+    snakeRef.current = result.snake;
+    if (result.foodEaten) {
+      // Normal snake growth: exactly one new segment per fruit.
+      scoreRef.current += 10;
+      fruitCountRef.current += 1;
+      createParticles(result.foodEaten);
+
+      if (isBoardFull(snakeRef.current)) {
+        foodRef.current = null;
+        completeLevel();
+      } else {
+        spawnFood();
+        updateBest(scoreRef.current);
+        syncUI();
+        playTone("eat");
+      }
     }
   }, [completeLevel, createParticles, endGame, playTone, spawnFood, syncUI, updateBest]);
 
@@ -399,21 +346,23 @@ export default function App() {
   }, []);
 
   const openHowTo = useCallback(() => {
-    howToResumeRef.current = statusRef.current === "playing";
-    if (statusRef.current === "playing") {
+    const wasPlaying = statusRef.current === "playing";
+    guideResumeRef.current = wasPlaying;
+    if (wasPlaying) {
       statusRef.current = "paused";
       syncUI();
     }
+    setGuideDevice(detectGuideDevice());
     setShowHowTo(true);
   }, [syncUI]);
 
   const closeHowTo = useCallback(() => {
     setShowHowTo(false);
-    if (howToResumeRef.current && statusRef.current === "paused") {
+    if (guideResumeRef.current && statusRef.current === "paused") {
       statusRef.current = "playing";
       syncUI();
     }
-    howToResumeRef.current = false;
+    guideResumeRef.current = false;
   }, [syncUI]);
 
   const toggleSound = useCallback(() => {
@@ -423,24 +372,24 @@ export default function App() {
     if (next) playTone("eat");
   }, [playTone]);
 
-  const handleTouchStart = (event: ReactTouchEvent<HTMLCanvasElement>) => {
-    const touch = event.touches[0];
-    if (touch) touchStartRef.current = { x: touch.clientX, y: touch.clientY };
+  const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    pointerStartRef.current = { x: event.clientX, y: event.clientY };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
   };
 
-  const handleTouchEnd = (event: ReactTouchEvent<HTMLCanvasElement>) => {
-    const start = touchStartRef.current;
-    const touch = event.changedTouches[0];
-    touchStartRef.current = null;
-    if (!start || !touch) return;
-    const dx = touch.clientX - start.x;
-    const dy = touch.clientY - start.y;
+  const handlePointerUp = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const start = pointerStartRef.current;
+    pointerStartRef.current = null;
+    if (!start) return;
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 24) return;
     if (Math.abs(dx) > Math.abs(dy)) queueDirection(dx > 0 ? "right" : "left");
     else queueDirection(dy > 0 ? "down" : "up");
   };
 
-  // Keyboard controls live outside the canvas so the game is easy to pick up.
+  // Keyboard controls work anywhere on the page, including after starting with a button.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (showHowTo) {
@@ -466,7 +415,7 @@ export default function App() {
       } else if (event.key.toLowerCase() === "r") {
         event.preventDefault();
         startGame();
-      } else if (event.key === "Escape" && statusRef.current === "playing") {
+      } else if (event.key === "Escape" && (statusRef.current === "playing" || statusRef.current === "paused")) {
         togglePause();
       }
     };
@@ -486,7 +435,7 @@ export default function App() {
     return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [syncUI]);
 
-  // A single animation loop keeps rendering smooth and the simulation in sync.
+  // One animation loop handles both smooth drawing and fixed-step snake movement.
   useEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext("2d");
@@ -496,10 +445,11 @@ export default function App() {
     let previousTime = performance.now();
     let accumulator = 0;
     let observer: ResizeObserver | null = null;
+    const board = canvas.parentElement;
 
     const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      const size = Math.max(1, rect.width);
+      const rect = (board ?? canvas).getBoundingClientRect();
+      const size = Math.max(1, rect.width || rect.height);
       const ratio = Math.min(window.devicePixelRatio || 1, 2);
       const pixelSize = Math.max(1, Math.round(size * ratio));
       if (canvas.width !== pixelSize || canvas.height !== pixelSize) {
@@ -513,7 +463,7 @@ export default function App() {
     resize();
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(resize);
-      observer.observe(canvas);
+      observer.observe(board ?? canvas);
     } else {
       window.addEventListener("resize", resize);
     }
@@ -524,10 +474,9 @@ export default function App() {
 
       if (statusRef.current === "playing") {
         accumulator += delta;
-        const level = LEVELS[levelIndexRef.current];
-        const speed = Math.max(55, level.speed - foodEatenRef.current * 2);
+        const speed = LEVELS[levelIndexRef.current].speed;
         let steps = 0;
-        while (accumulator >= speed && steps < 3 && statusRef.current === "playing") {
+        while (accumulator >= speed && steps < 4 && statusRef.current === "playing") {
           accumulator -= speed;
           stepGame();
           steps += 1;
@@ -546,12 +495,12 @@ export default function App() {
         }))
         .filter((particle) => particle.life > 0);
 
+      const level = LEVELS[levelIndexRef.current];
       drawGame(context, canvasSizeRef.current, {
         snake: snakeRef.current,
         food: foodRef.current,
-        foodBonus: foodBonusRef.current,
         direction: directionRef.current,
-        theme: LEVELS[levelIndexRef.current].theme,
+        theme: level.theme,
         particles: particlesRef.current,
         time: now,
       });
@@ -573,13 +522,18 @@ export default function App() {
       return (
         <div className="board-overlay">
           <div className="overlay-emblem"><Gamepad2 size={25} /></div>
-          <span className="overlay-kicker">Level {String(levelIndex + 1).padStart(2, "0")} · {currentLevel.theme.name}</span>
-          <h2>Ready to slither?</h2>
-          <p>Eat {currentLevel.target} fruits to clear <strong>{currentLevel.name}</strong>.<br />Golden fruit is worth extra.</p>
+          <span className="overlay-kicker">{currentTheme.name} · Level {currentLevel.levelNumber}</span>
+          <h2>Fill the board.</h2>
+          <p>Eat fruit to grow. <strong>No fruit limit</strong> — keep going until all {BOARD_CELLS} squares are yours.</p>
+          <div className="overlay-meta">
+            <span><Gauge size={14} /> {currentLevel.pace} pace</span>
+            <span><Grid3X3 size={14} /> {BOARD_CELLS} squares</span>
+          </div>
           <button className="primary-button" type="button" onClick={startGame}>
-            <Play size={17} fill="currentColor" /> Start game
+            <Play size={17} fill="currentColor" /> Start {currentLevel.name}
           </button>
-          <span className="overlay-footnote">Swipe or use the direction pad on mobile</span>
+          <span className="overlay-footnote desktop-footnote">Space to start · arrows or WASD to steer</span>
+          <span className="overlay-footnote mobile-footnote">Start, then swipe or tap the direction pad</span>
         </div>
       );
     }
@@ -590,7 +544,7 @@ export default function App() {
           <div className="overlay-emblem"><Pause size={24} /></div>
           <span className="overlay-kicker">Take a breath</span>
           <h2>Paused</h2>
-          <p>Your run is right where you left it.</p>
+          <p>Your snake is safe right where you left it.</p>
           <div className="overlay-actions">
             <button className="primary-button" type="button" onClick={resumeGame}>
               <Play size={17} fill="currentColor" /> Resume
@@ -612,6 +566,7 @@ export default function App() {
           <p>{gameOverReason === "wall" ? "You bumped into the wall." : "You crossed your own path."}</p>
           <div className="overlay-score">
             <span>Score <strong>{score}</strong></span>
+            <span>Length <strong>{length}</strong></span>
             <span>Best <strong>{best}</strong></span>
           </div>
           {newBest && <div className="new-best"><Trophy size={15} /> New personal best!</div>}
@@ -623,19 +578,25 @@ export default function App() {
       );
     }
 
+    const nextLevelInfo = LEVELS[(levelIndex + 1) % LEVELS.length];
     return (
       <div className="board-overlay level-complete-overlay">
         <div className="overlay-emblem trophy"><Trophy size={26} /></div>
-        <span className="overlay-kicker">Level cleared</span>
-        <h2>{isLastLevel ? "You did it!" : "Nice slithering!"}</h2>
-        <p>{isLastLevel ? "Every world conquered. That was a beautiful run." : `${currentLevel.name} is complete. A new world is waiting.`}</p>
+        <span className="overlay-kicker">100% board filled</span>
+        <h2>{isLastLevel ? "All worlds filled!" : "Board filled!"}</h2>
+        <p>
+          {isLastLevel
+            ? "Every square in every world is yours. That was a legendary run."
+            : `Next up: ${nextLevelInfo.theme.name} · ${nextLevelInfo.name}.`}
+        </p>
         <div className="overlay-score">
           <span>Score <strong>{score}</strong></span>
+          <span>Length <strong>{length}</strong></span>
           <span>Best <strong>{best}</strong></span>
         </div>
         {newBest && <div className="new-best"><Trophy size={15} /> New personal best!</div>}
         <button className="primary-button" type="button" onClick={nextLevel}>
-          {isLastLevel ? "Play from the start" : "Next level"} <ChevronRight size={17} />
+          {isLastLevel ? "Play again" : "Next level"} <ChevronRight size={17} />
         </button>
         <button className="text-button" type="button" onClick={startGame}>Replay this level</button>
       </div>
@@ -649,7 +610,7 @@ export default function App() {
           <div className="brand-mark"><SnakeMark /></div>
           <div>
             <div className="brand-name">snake<span>lab</span></div>
-            <div className="brand-tagline">A little arcade. A lot of slither.</div>
+            <div className="brand-tagline">Five worlds. One very long snake.</div>
           </div>
         </div>
         <div className="top-actions">
@@ -671,58 +632,126 @@ export default function App() {
       <main className="workspace">
         <aside className="level-panel">
           <div className="panel-heading">
-            <span className="eyebrow">Choose your challenge</span>
-            <span className="level-count">05 worlds</span>
+            <span className="eyebrow">Game setup</span>
+            <span className="level-count">15 levels</span>
           </div>
-          <h2>Pick a world.</h2>
-          <p className="panel-description">New colors, new pace, same little snake.</p>
-          <div className="level-list">
-            {LEVELS.map((level, index) => {
-              const Icon = THEME_ICONS[index];
-              const active = index === levelIndex;
+          <h2>Choose your world.</h2>
+          <p className="panel-description">Five themes. Three different speeds in each world.</p>
+
+          <div className="theme-list" role="group" aria-label="Choose a theme">
+            {THEME_ORDER.map((themeId, themeIndex) => {
+              const theme = THEMES[themeId];
+              const Icon = THEME_ICONS[themeIndex];
+              const active = theme.id === currentTheme.id;
               return (
                 <button
-                  className={`level-card${active ? " active" : ""}`}
+                  className={`theme-card${active ? " active" : ""}`}
                   type="button"
-                  key={level.name}
-                  onClick={() => selectLevel(index)}
+                  key={theme.id}
+                  onClick={() => selectTheme(themeIndex)}
                   aria-pressed={active}
-                  style={active ? { borderColor: level.theme.accent, background: `${level.theme.accent}12` } : undefined}
+                  style={active ? { borderColor: theme.accent, background: `${theme.accent}12` } : undefined}
                 >
                   <span
-                    className="level-orb"
-                    style={{ background: `linear-gradient(135deg, ${level.theme.snake[0]}, ${level.theme.snake[2]})` }}
+                    className="theme-orb"
+                    style={{ background: `linear-gradient(135deg, ${theme.snake[0]}, ${theme.snake[2]})` }}
                   >
                     <Icon size={17} />
                   </span>
-                  <span className="level-card-copy">
-                    <strong>{level.name}</strong>
-                    <small>{level.target} fruits <span>·</span> {level.pace}</small>
+                  <span className="theme-card-copy">
+                    <strong>{theme.name}</strong>
+                    <small>3 speed levels</small>
                   </span>
-                  <span className="level-card-number" style={{ color: level.theme.accent }}>
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
+                  <span className="theme-active-indicator">{active && <span />}</span>
                 </button>
               );
             })}
           </div>
-          <div className="panel-progress">
-            <div><span>Current world</span><strong>{foodEaten}/{currentLevel.target}</strong></div>
-            <div className="panel-progress-track"><span style={{ width: `${progress}%` }} /></div>
+
+          <div className="level-picker">
+            <div className="level-picker-heading"><span>{currentTheme.name} levels</span><span>Speed</span></div>
+            <div className="level-list">
+              {currentThemeLevels.map((level) => {
+                const active = level.id === currentLevel.id;
+                return (
+                  <button
+                    className={`level-card${active ? " active" : ""}`}
+                    type="button"
+                    key={level.id}
+                    onClick={() => selectLevel(LEVELS.findIndex((item) => item.id === level.id))}
+                    aria-pressed={active}
+                    style={active ? { borderColor: currentTheme.accent, background: `${currentTheme.accent}12` } : undefined}
+                  >
+                    <span className="level-number">{level.levelNumber}</span>
+                    <span className="level-card-copy">
+                      <strong>{level.name}</strong>
+                      <small>{level.pace} pace</small>
+                    </span>
+                    <span className="speed-value">
+                      <Gauge size={13} />
+                      {(1000 / level.speed).toFixed(1)}<small>cells/s</small>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
+
           <div className="panel-tip">
             <Sparkles size={17} />
-            <div><strong>Small hint</strong><p>Plan two turns ahead. Your tail needs room, too.</p></div>
+            <div><strong>Goal: fill the board</strong><p>Every fruit adds one segment. There is no fruit limit.</p></div>
           </div>
         </aside>
 
         <section className="game-column">
+          <div className="mobile-level-picker">
+            <div className="mobile-picker-heading"><span>Choose world & speed</span><span>{currentLevel.pace}</span></div>
+            <div className="mobile-theme-list" role="group" aria-label="Choose a theme">
+              {THEME_ORDER.map((themeId, themeIndex) => {
+                const theme = THEMES[themeId];
+                const Icon = THEME_ICONS[themeIndex];
+                const active = theme.id === currentTheme.id;
+                return (
+                  <button
+                    className={active ? "active" : ""}
+                    type="button"
+                    key={theme.id}
+                    onClick={() => selectTheme(themeIndex)}
+                    aria-pressed={active}
+                    style={active ? { borderColor: theme.accent, color: theme.accent } : undefined}
+                  >
+                    <Icon size={14} /> {theme.name}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mobile-level-options" role="group" aria-label={`Choose a ${currentTheme.name} level`}>
+              {currentThemeLevels.map((level) => {
+                const active = level.id === currentLevel.id;
+                return (
+                  <button
+                    className={active ? "active" : ""}
+                    type="button"
+                    key={level.id}
+                    onClick={() => selectLevel(LEVELS.findIndex((item) => item.id === level.id))}
+                    aria-pressed={active}
+                    style={active ? { borderColor: currentTheme.accent, background: `${currentTheme.accent}18` } : undefined}
+                  >
+                    <span>Level {level.levelNumber}</span>
+                    <strong>{level.name}</strong>
+                    <small>{level.pace}</small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="game-card">
             <div className="game-card-header">
               <div>
-                <span className="eyebrow">Level {String(levelIndex + 1).padStart(2, "0")} <span className="eyebrow-dot">·</span> {currentLevel.theme.name}</span>
+                <span className="eyebrow">{currentTheme.name} <span className="eyebrow-dot">·</span> Level {currentLevel.levelNumber} of {LEVELS_PER_THEME}</span>
                 <h1>{currentLevel.name}</h1>
-                <p>{currentLevel.tagline}</p>
+                <p>{currentLevel.description}</p>
               </div>
               <div className={`status-badge ${status}`}>
                 <span /> {STATUS_LABELS[status]}
@@ -732,35 +761,40 @@ export default function App() {
             <div className="stats-row">
               <div className="stat score-stat">
                 <span>Score</span>
-                <strong>{String(score).padStart(3, "0")}</strong>
+                <strong>{formatScore(score)}</strong>
               </div>
               <div className="stat">
                 <span>Best {newBest && <em>new!</em>}</span>
-                <strong>{String(best).padStart(3, "0")}</strong>
+                <strong>{formatScore(best)}</strong>
               </div>
               <div className="stat">
-                <span>Length</span>
-                <strong>{length}</strong>
+                <span>Snake length</span>
+                <strong>{length}<small> / {BOARD_CELLS}</small></strong>
               </div>
             </div>
 
             <div
               className="board-wrap"
-              style={{ borderColor: `${currentLevel.theme.accent}55`, boxShadow: `0 0 42px ${currentLevel.theme.accent}12` }}
+              style={{ borderColor: `${currentTheme.accent}55`, boxShadow: `0 0 42px ${currentTheme.accent}12` }}
             >
               <canvas
                 ref={canvasRef}
-                aria-label={`${currentLevel.name} snake game board`}
-                onTouchStart={handleTouchStart}
-                onTouchEnd={handleTouchEnd}
-                onTouchCancel={() => { touchStartRef.current = null; }}
+                tabIndex={0}
+                aria-label={`${currentTheme.name} ${currentLevel.name} snake game board`}
+                onPointerDown={handlePointerDown}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={() => { pointerStartRef.current = null; }}
               />
               {renderBoardOverlay()}
             </div>
 
             <div className="game-progress">
-              <div><span><Target size={14} /> Food goal</span><strong>{foodEaten} / {currentLevel.target}</strong></div>
-              <div className="progress-track"><span style={{ width: `${progress}%` }} /></div>
+              <div><span><Grid3X3 size={14} /> Board fill</span><strong>{Math.round(fillPercentage)}%</strong></div>
+              <div className="progress-track"><span style={{ width: `${fillPercentage}%` }} /></div>
+              <div className="progress-caption">
+                <span>{length} / {BOARD_CELLS} segments</span>
+                <span>{fruitCount} fruit{fruitCount === 1 ? "" : "s"} eaten</span>
+              </div>
             </div>
 
             <div className="game-bottom">
@@ -768,7 +802,7 @@ export default function App() {
                 <span className="key-group"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></span>
                 <span>or WASD</span>
                 <span className="hint-divider" />
-                <span><MousePointer2 size={14} /> Swipe on mobile</span>
+                <span><MousePointer2 size={14} /> Swipe on touch screens</span>
               </div>
               <div className="action-buttons">
                 <button
@@ -799,11 +833,17 @@ export default function App() {
       </main>
 
       <footer className="footer">
-        <span>snake lab <span>·</span> eat, grow, repeat</span>
-        <span>Five worlds. Endless high scores.</span>
+        <span>snake lab <span>·</span> eat, grow, fill the board</span>
+        <span>5 worlds <span>·</span> 15 levels <span>·</span> endless fruit</span>
       </footer>
 
-      {showHowTo && <HowToPlay onClose={closeHowTo} />}
+      {showHowTo && (
+        <HowToPlay
+          device={guideDevice}
+          onDeviceChange={setGuideDevice}
+          onClose={closeHowTo}
+        />
+      )}
     </div>
   );
 }
