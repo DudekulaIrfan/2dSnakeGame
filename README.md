@@ -1,35 +1,23 @@
 # Snake Lab
 
-A modern, mobile-friendly Snake game built with React, TypeScript, Vite, and Canvas.
+**[Play Snake Lab directly on Vercel](https://2d-snake-game.vercel.app)**
 
-## Play
+A modern Snake game with five themed worlds and 15 speed levels. Eat fruit to grow your snake, avoid the walls and your own body, and fill the entire 400-square board to clear each level.
 
-- Choose one of five themes: **Garden**, **Sunset**, **Nebula**, **Arctic**, or **Inferno**.
-- Each theme has **three levels**, and every level has its own speed.
-- Eat fruit to add exactly one segment and earn 10 points. There is no fruit limit.
-- **Fill all 400 board squares** to clear a level. Hitting a wall or your own body ends the run.
-- Use **arrow keys / WASD** on desktop, or swipe the board / use the direction pad on mobile.
-- Press **Space** to pause or resume and **R** to restart.
-- Open **How to play** and switch between the dedicated **Desktop guide** and **Mobile guide** tabs.
-- Your best score is saved in your browser.
+## About the game
 
-## Development
+- **Five themes:** Garden, Sunset, Nebula, Arctic, and Inferno
+- **Three levels per theme**, each with its own speed
+- **Normal Snake growth:** every fruit adds one segment and 10 points
+- **Fill-the-board goal:** there is no fruit limit—keep playing until the board is full
+- **Desktop and mobile controls:** arrow keys/WASD, swipe gestures, or the direction pad
+- **Simple guides:** separate Desktop guide and Mobile guide tabs inside How to Play
+- **Pause, restart, and saved best scores**
 
-```bash
-npm install
-npm run dev
-```
+## How to play
 
-The dev server listens on `0.0.0.0:3000` and accepts Arena preview hostnames.
+Choose a theme and speed level, then start the game. Use the arrow keys or WASD on desktop, or swipe the board/use the direction pad on mobile. Press **Space** to pause or resume and **R** to restart.
 
-```bash
-npm run typecheck
-npm run build
-```
+## Best experience
 
-## Project structure
-
-- `src/App.tsx` — game UI, controls, level flow, and persistent scores
-- `src/game.ts` — themes, 15 levels, movement rules, and Canvas rendering
-- `src/HowToPlay.tsx` — separate desktop and mobile guides
-- `src/index.css` — responsive arcade styling and mobile layouts
+Play in a modern browser. Desktop is best for keyboard controls; mobile is best with swipe gestures or the direction pad.
